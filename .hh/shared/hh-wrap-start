@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Give /hh-wrap the base and the start of a session on a branch of its own.
+
+    hh-wrap-start <working branch>
+
+Run from the project. It runs `git fetch origin`,
+`git merge-base HEAD origin/<working branch>` and `git rev-parse --short HEAD`,
+each for its exit status, and prints two lines, each a commit:
+
+    base: <commit>   where the branch last met the working branch
+    start: <commit>  where the wrap starts
+
+Exit 0 with both lines. Where a command fails, or gives no commit, it prints
+`failed: <the command>` and git's message, and exits 1; 2 is wrong usage. It
+reads no tool's text but the commit each of the last two prints, so the
+session goes on by its exit status alone (diary decision 2026-12-04: the
+wrap's fixed commands made two scripts, the other skills held for its measured
+saving). It is one file, importing nothing of hh-rules', because a project
+gets it as one file (diary decision 2026-11-25: the copy of shared files a
+script reading one file at a time).
+"""
+
+import subprocess
+import sys
+from collections.abc import Callable, Sequence
+from typing import NamedTuple
+
+USAGE = 2
+FAILED = 1
+ARGUMENTS = 2
+NOT_FOUND = 127
+
+
+class Result(NamedTuple):
+    """What a command gave: its exit status, its output and its messages."""
+
+    code: int
+    out: str
+    err: str
+
+
+Runner = Callable[[Sequence[str]], Result]
+
+
+def run_command(args: Sequence[str]) -> Result:
+    """Run one command as an argument list, keeping what it prints."""
+    try:
+        done = subprocess.run(list(args), capture_output=True, text=True, check=False)
+    except OSError as error:
+        return Result(NOT_FOUND, "", f"{error}\n")
+    return Result(done.returncode, done.stdout, done.stderr)
+
+
+def failure(args: Sequence[str], result: Result) -> list[str]:
+    """Name the failed command, with what it printed."""
+    said = (result.out + result.err).splitlines()
+    return [f"failed: {' '.join(args)}", *said]
+
+
+def wrap_start(branch: str, run: Runner) -> tuple[list[str], int]:
+    """Fetch, then give the base and the start; stop at the first failure."""
+    fetch = ["git", "fetch", "origin"]
+    fetched = run(fetch)
+    if fetched.code != 0:
+        return failure(fetch, fetched), FAILED
+    lines: list[str] = []
+    for name, args in (
+        ("base", ["git", "merge-base", "HEAD", f"origin/{branch}"]),
+        ("start", ["git", "rev-parse", "--short", "HEAD"]),
+    ):
+        result = run(args)
+        commit = result.out.strip()
+        if result.code != 0 or not commit:
+            return failure(args, result), FAILED
+        lines.append(f"{name}: {commit}")
+    return lines, 0
+
+
+def main(argv: list[str]) -> int:
+    """Print the base and the start, or the failure."""
+    if len(argv) != ARGUMENTS or not argv[1] or argv[1].startswith("-"):
+        print("usage: hh-wrap-start <working branch>")
+        return USAGE
+    lines, rc = wrap_start(argv[1], run_command)
+    for line in lines:
+        print(line)
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

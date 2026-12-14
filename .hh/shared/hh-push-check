@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# Says whether /hh-wrap may push the branch it wrapped with no read of what the
+# push would publish, so that the answer does not rest on a session's reading
+# of a step. The read itself, of the commits for a secret or an infrastructure
+# detail, stays the session's, since it is a judgement.
+#
+#   hh-push-check
+#
+# Run from the project. It prints its answer on the first line, and under it
+# the commands that follow from it:
+#
+#   push: ...        exit 0  the repository origin pushes to is private or
+#                            internal: push, with no read
+#   read first: ...  exit 3  anything else: the repository is public, gh gave
+#                            another answer, or gh failed
+#   no push: ...     exit 2  the project has no remote named origin, HEAD is
+#                            on no branch, the branch's name holds a character
+#                            a shell would act on, the index holds changes
+#                            staged and not committed, or git could not read
+#                            it, origin pushes to another
+#                            address than it fetches from, origin has more
+#                            than one address, git could not list them, or no
+#                            file with a plain name could be made for the read
+#
+# Only a visibility read as PRIVATE or INTERNAL allows a push with no read: a
+# gh that fails gives no answer, and no answer is not a private repository.
+# The repository is named to gh by origin's address, because in a fork a bare
+# `gh repo view` may read upstream's. Where origin pushes to another address
+# than it fetches from, the read below, which leaves out what origin's fetched
+# branches hold, would not show what the push publishes, so nothing is pushed.
+# The branch's name goes into the commands printed, so one a shell would act on
+# is refused. A name and password written into the address are left out of what
+# is printed and of what gh is given (diary decision 2026-11-21: a push made by
+# the wrap). Changes staged and not committed are what a wrap's commit that a
+# hook refused leaves, so they stop the push, and the session that missed the
+# refusal does not push the branch without its wrap (diary decision 2026-12-03:
+# the push check refuses changes staged and not committed). The push printed
+# sends the branch alone, with --no-follow-tags,
+# since a user's push.followTags would send tags too, and the read is written
+# to a file, made under TMPDIR, whose name the commands carry (diary decision
+# 2026-11-23: the wrap's push check sends the branch alone and reads from a
+# file). The read shows what a merge's resolution added with --remerge-diff,
+# which git allows with --output, as it does not --cc (diary decision
+# 2026-12-09: the public-push read shows a merge with `--remerge-diff`).
+# The file is removed on a refusal after it is made, and the commands
+# end with its removal (diary decision 2026-11-23: the wrap's push read removed
+# once done).
+set -uo pipefail
+
+if ! branch="$(git symbolic-ref --quiet --short HEAD)"; then
+    echo "no push: HEAD is on no branch"
+    exit 2
+fi
+if [[ ! "${branch}" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+    echo "no push: the branch's name holds a character a shell would act on"
+    exit 2
+fi
+# A commit a hook refused leaves its changes staged, and the push would send
+# the branch without them.
+git diff --cached --quiet
+staged=$?
+if [[ ${staged} -eq 1 ]]; then
+    echo "no push: the index holds changes staged and not committed"
+    exit 2
+fi
+if [[ ${staged} -ne 0 ]]; then
+    echo "no push: git could not read the index"
+    exit 2
+fi
+if ! url="$(git remote get-url --push origin 2>/dev/null)"; then
+    echo "no push: the project has no remote named origin"
+    exit 2
+fi
+if ! fetched="$(git remote get-url origin 2>/dev/null)" ||
+    [[ "${url}" != "${fetched}" ]]; then
+    echo "no push: origin pushes to another address than it fetches from"
+    exit 2
+fi
+# A push goes to every address origin has, and gh is asked about one.
+if ! all="$(git remote get-url --all --push origin 2>/dev/null)"; then
+    echo "no push: git could not list origin's push addresses"
+    exit 2
+fi
+if [[ "${all}" != "${url}" ]]; then
+    echo "no push: origin has more than one address"
+    exit 2
+fi
+if [[ "${url}" =~ ^([A-Za-z][A-Za-z0-9+.-]*://)[^/@]*@(.*)$ ]]; then
+    url="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+fi
+
+ask=(gh repo view "${url}" --json visibility --jq .visibility)
+
+# gh's own messages are kept out of its answer: a warning beside a good answer
+# is not part of it. Where gh fails it is asked once more, for its message.
+if visibility="$("${ask[@]}" 2>/dev/null)"; then
+    case "${visibility}" in
+    PRIVATE | INTERNAL)
+        word=private
+        [[ "${visibility}" == PRIVATE ]] || word=internal
+        echo "push: ${url} is ${word}, so the push needs no read"
+        echo "  git push --no-follow-tags origin ${branch}"
+        exit 0
+        ;;
+    PUBLIC)
+        why="${url} is public"
+        ;;
+    *)
+        why="gh gave no visibility it knows for ${url}: ${visibility:-nothing}"
+        ;;
+    esac
+else
+    message="$("${ask[@]}" 2>&1 >/dev/null | tr '\n' ' ')"
+    message="${message% }"
+    why="gh could not read the visibility of ${url}: ${message:-no message}"
+fi
+
+# The read goes to a file, read in parts, because the Bash tool gives a long
+# output only as a short preview, the rest in a file it names, so a session can
+# take the preview for the read. The file holds every change the
+# push would publish, a secret the read finds among them, so it is removed on a
+# refusal here, and the commands end with its removal.
+if ! read_file="$(mktemp "${TMPDIR:-/tmp}/hh-push-read.XXXXXX" 2>/dev/null)"; then
+    echo "no push: no file could be made for the read"
+    exit 2
+fi
+if [[ ! "${read_file}" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+    rm -f -- "${read_file:?}"
+    echo "no push: the file for the read has a name a shell would act on"
+    exit 2
+fi
+
+echo "read first: ${why}"
+echo "  git fetch --prune origin"
+echo "  git log -p --remerge-diff ${branch} --not --remotes=origin --output=${read_file}"
+echo "  wc -l ${read_file}"
+echo "  git push --no-follow-tags origin ${branch}"
+echo "  rm -f ${read_file}"
+exit 3
