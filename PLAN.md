@@ -28,14 +28,6 @@
   where the stop missed the window shows nothing. A fix or an acceptance is
   decided on what that shows.
 
-- **The AirPods come over when the phone pauses**: after a takeover stands back
-  because the phone is playing, the app asks the AirPods again only when a
-  player next starts here, so with a player here already playing they stay with
-  the phone after it pauses. Issue #1 did not ask for a retry. The question for
-  the operator: should the AirPods come to a player already playing here once
-  the phone has paused, and after how long a pause, since a short one would take
-  them from a phone paused only for a moment?
-
 - **Quick returns with no takeover before them**: in the app's journal from
   2026-11-30 to 2026-12-14, the AirPods came back here within 20 s of a
   disconnect 19 times, 7 of them with no takeover logged in between, as on

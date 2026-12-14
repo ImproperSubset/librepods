@@ -41,6 +41,17 @@ end of the root `.gitignore`.
   built one is `linux/media/playerstatuswatcher.cpp`.
 - Key material from the AirPods (Magic Cloud Keys: IRK, encryption key) must
   never be logged, at any level — the journal is readable beyond this app.
+- The app takes the AirPods from the phone only when a player starts here. It
+  does not let them go when the phone starts, because nothing it can hear shows
+  that: while they are connected here, neither their advertisement nor the
+  phone's tells that the phone plays. It does not bring them over when the phone
+  pauses, because the operator prefers the manual switch. Apple's vendor ID in
+  BlueZ is not set to get either, because with it the AirPods dropped this
+  machine.
+
+<!--
+(diary decision 2026-12-14: the AirPods move only when a player starts here)
+-->
 
 ## Glossary
 
