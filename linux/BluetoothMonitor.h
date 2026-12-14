@@ -38,6 +38,7 @@ public:
     // Returns false if the path is empty or a connect to the same device is
     // already in flight.
     bool connectDeviceByPath(const QString &devicePath, const QString &macAddress);
+    bool isConnectInFlight() const { return !m_connectInFlight.isEmpty(); }
 
 signals:
     void deviceConnected(const QString &macAddress, const QString &deviceName);

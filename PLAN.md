@@ -9,3 +9,21 @@
   `librepods-<topic>.md`, says where they live, by job. Checked by each passage
   of `CLAUDE.md` being kept, moved or cut with a reason, and every path and
   command it names being true.
+
+## Later
+
+- **Scan left on after another program's scan**: where another program, such as
+  a desktop Bluetooth panel, is scanning when one of the app's 4 s scan windows
+  starts, Qt does not count the scan as its own. If that program stops while the
+  window is still running, Qt starts discovery for the app and does not stop it
+  at the window's end, nor at any later one, so mice and keyboards cannot
+  reconnect until the app restarts. If it stops after the window has ended, Qt
+  no longer watches the adapter and nothing is left on. This is read from Qt
+  6.12.1's source (`QtBluezDiscoveryManager` in `bluez5_helper.cpp`) and not
+  tested. Reproduce it first: start a scan in another program, let one of the
+  app's windows start, stop the other scan before that window's 4 s are over,
+  and see whether the adapter's `Discovering` stays true through the app's idle
+  gaps. The other scan hides the window's start in `Discovering`, so the window
+  has to be timed from the app's 12 s cycle before that scan is started; a run
+  where the stop missed the window shows nothing. A fix or an acceptance is
+  decided on what that shows.

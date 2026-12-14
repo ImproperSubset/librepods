@@ -18,7 +18,8 @@ AirpodsTrayApp::Enums::AirPodsModel getModelName(quint16 modelId)
         {0x1F20, AirPodsModel::AirPodsMaxUSBC},
         {0x0E20, AirPodsModel::AirPodsPro},
         {0x1420, AirPodsModel::AirPodsPro2Lightning},
-        {0x2420, AirPodsModel::AirPodsPro2USBC}
+        {0x2420, AirPodsModel::AirPodsPro2USBC},
+        {0x2720, AirPodsModel::AirPodsPro3}
     };
 
     return modelMap.value(modelId, AirPodsModel::Unknown);
@@ -59,29 +60,6 @@ QString getColorName(quint8 colorId)
     }
 }
 
-QString getConnectionStateName(BleInfo::ConnectionState state)
-{
-    using ConnectionState = BleInfo::ConnectionState;
-    switch (state)
-    {
-    case ConnectionState::DISCONNECTED:
-        return QString("Disconnected");
-    case ConnectionState::IDLE:
-        return QString("Idle");
-    case ConnectionState::MUSIC:
-        return QString("Playing Music");
-    case ConnectionState::CALL:
-        return QString("On Call");
-    case ConnectionState::RINGING:
-        return QString("Ringing");
-    case ConnectionState::HANGING_UP:
-        return QString("Hanging Up");
-    case ConnectionState::UNKNOWN:
-    default:
-        return QString("Unknown");
-    }
-}
-
 namespace
 {
 // BlueZ holds a discovery session open for as long as the agent is running, and
@@ -92,6 +70,15 @@ namespace
 // idle in between, so the kernel periodically gets the adapter back.
 constexpr int kScanWindowMs = 4000;
 constexpr int kIdleGapMs = 8000;
+
+// No window starts sooner than this after the last one ended. Qt stops
+// discovery without waiting, and BlueZ's Discovering flag stays true for a
+// moment after (10-31 ms measured). A window started in that moment finds the
+// flag set, so Qt takes it for another program's scan and never stops discovery
+// again, which starves the other devices for good. The cached devices also
+// still carry an RSSI then, and pass as live.
+// (diary decision 2026-12-14: a settling wait between scan windows)
+constexpr int kSettleMs = 300;
 }
 
 BleManager::BleManager(QObject *parent) : QObject(parent)
@@ -104,7 +91,11 @@ BleManager::BleManager(QObject *parent) : QObject(parent)
     connect(rescanTimer, &QTimer::timeout, this, &BleManager::beginScanWindow);
 
     connect(discoveryAgent, &QBluetoothDeviceDiscoveryAgent::deviceDiscovered,
-            this, &BleManager::onDeviceDiscovered);
+            this, &BleManager::onDeviceReported);
+    // Once a device is known within a window, its later advertisements arrive
+    // here and not through deviceDiscovered.
+    connect(discoveryAgent, &QBluetoothDeviceDiscoveryAgent::deviceUpdated,
+            this, &BleManager::onDeviceReported);
     connect(discoveryAgent, &QBluetoothDeviceDiscoveryAgent::finished,
             this, &BleManager::onScanFinished);
     connect(discoveryAgent, &QBluetoothDeviceDiscoveryAgent::errorOccurred,
@@ -118,17 +109,37 @@ BleManager::~BleManager()
 
 void BleManager::beginScanWindow()
 {
-    if (!scanRequested || discoveryAgent->isActive())
+    if ((!scanRequested && !readPending) || discoveryAgent->isActive())
         return;
     discoveryAgent->start(QBluetoothDeviceDiscoveryAgent::LowEnergyMethod);
+}
+
+void BleManager::beginScanWindowWhenSettled()
+{
+    const qint64 wait = sinceWindowEnded.isValid() ? kSettleMs - sinceWindowEnded.elapsed() : 0;
+    if (wait > 0)
+    {
+        rescanTimer->start(static_cast<int>(wait));
+        return;
+    }
+    rescanTimer->stop();
+    beginScanWindow();
+}
+
+void BleManager::cancelScanWindow()
+{
+    if (!discoveryAgent->isActive())
+        return;
+    // Emits canceled, not finished, so onScanFinished does not run.
+    discoveryAgent->stop();
+    sinceWindowEnded.start();
 }
 
 void BleManager::startScan()
 {
     LOG_DEBUG("Starting BLE scan...");
     scanRequested = true;
-    rescanTimer->stop();
-    beginScanWindow();
+    beginScanWindowWhenSettled();
 }
 
 void BleManager::stopScan()
@@ -136,24 +147,68 @@ void BleManager::stopScan()
     LOG_DEBUG("Stopping BLE scan...");
     scanRequested = false;
     rescanTimer->stop();
-    discoveryAgent->stop();
+    cancelScanWindow();
+    failRead();
+}
+
+bool BleManager::beginRead()
+{
+    if (readPending)
+        return true;
+    if (sinceReadFailed.isValid() && sinceReadFailed.elapsed() < kIdleGapMs)
+        return false;
+
+    readPending = true;
+    // A running window is replaced, not joined: BlueZ often reports the pods
+    // only once, at the start of a window.
+    // (diary decision 2026-12-14: a status read gets its own scan window)
+    cancelScanWindow();
+    beginScanWindowWhenSettled();
+    return true;
+}
+
+void BleManager::endRead()
+{
+    readPending = false;
+}
+
+bool BleManager::isReading() const
+{
+    return readPending;
+}
+
+void BleManager::failRead()
+{
+    if (!readPending)
+        return;
+    readPending = false;
+    sinceReadFailed.start();
+    emit readHeardNothing();
 }
 
 bool BleManager::isScanning() const
 {
     // True across the idle gap too: callers use this to mean "we are in a
     // scanning state", not "the radio is scanning this instant".
-    return scanRequested || discoveryAgent->isActive();
+    return scanRequested || readPending || discoveryAgent->isActive();
 }
 
-void BleManager::onDeviceDiscovered(const QBluetoothDeviceInfo &info)
+void BleManager::onDeviceReported(const QBluetoothDeviceInfo &info)
 {
+    // A window opens with the devices BlueZ has cached, whose data can be long
+    // out of date. Only the missing RSSI, which Qt gives as 0, tells them from
+    // a live advertisement. That fails while another program is scanning: BlueZ
+    // then keeps an RSSI on cached devices too, and one passes as live.
+    // (diary decision 2026-12-14: reports without an RSSI dropped)
+    if (info.rssi() == 0)
+        return;
+
     // Check for Apple's manufacturer ID (0x004C)
     if (info.manufacturerData().contains(0x004C))
     {
         QByteArray data = info.manufacturerData().value(0x004C);
-        // Ensure data is long enough and starts with prefix 0x07 (indicates Proximity Pairing Message)
-        if (data.size() >= 10 && data[0] == 0x07)
+        // Ensure data reaches the last byte read below, data[10], and starts with prefix 0x07 (indicates Proximity Pairing Message)
+        if (data.size() >= 11 && data[0] == 0x07)
         {
             QString address = info.address().toString();
             BleInfo deviceInfo;
@@ -188,7 +243,7 @@ void BleManager::onDeviceDiscovered(const QBluetoothDeviceInfo &info)
             quint8 lidIndicator = static_cast<quint8>(data[8]);
             deviceInfo.color = getColorName((quint8)(data[9]));
 
-            deviceInfo.connectionState = static_cast<BleInfo::ConnectionState>(data[10]);
+            deviceInfo.hostStatus = decodeHostStatus(static_cast<quint8>(data[10]));
 
             // Next: Encrypted Payload: 16 bytes
 
@@ -246,12 +301,15 @@ void BleManager::onDeviceDiscovered(const QBluetoothDeviceInfo &info)
 
 void BleManager::onScanFinished()
 {
+    sinceWindowEnded.start();
+
     // Idle before the next window so BlueZ drops the discovery session and the
     // kernel can re-arm passive scanning for other bonded devices.
     if (scanRequested)
     {
         rescanTimer->start(kIdleGapMs);
     }
+    failRead();
 }
 
 void BleManager::onErrorOccurred(QBluetoothDeviceDiscoveryAgent::Error error)
