@@ -1,12 +1,21 @@
 # librepods (personal fork)
 
 The work here is the Qt Linux app in `linux/`, run daily on this machine. The
-Android app and the rest of the tree are upstream's and stay untouched.
+Android app and the rest of the tree are upstream's and stay untouched, except
+for the files hh-rules and this project's records add, and the two lines at the
+end of the root `.gitignore`.
 
 ## Branches and remotes
 
 - `upstream` is kavishdevar/librepods; `origin` is ours
-  (ImproperSubset/librepods). Push only to `origin`.
+  (ImproperSubset/librepods). Push only to `origin`. Fixes are cherry-picked
+  from `upstream`; its releases are not merged. The remote keeps that name
+  because it puts the project on hh-rules' fork route.
+
+<!--
+(diary decision 2026-12-14: the fork route for a project that cherry-picks)
+-->
+
 - `local/integration` is the branch that gets built and run. Work reaches it by
   a pull request on `origin`, one commit per fix, with `linux:` subjects.
 - Upstream no longer maintains the Qt app (it points to the Rust rewrite on
