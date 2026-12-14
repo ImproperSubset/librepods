@@ -77,6 +77,7 @@ constexpr int kIdleGapMs = 8000;
 // flag set, so Qt takes it for another program's scan and never stops discovery
 // again, which starves the other devices for good. The cached devices also
 // still carry an RSSI then, and pass as live.
+// (diary decision 2026-12-14: a settling wait between scan windows)
 constexpr int kSettleMs = 300;
 }
 
@@ -160,6 +161,7 @@ bool BleManager::beginRead()
     readPending = true;
     // A running window is replaced, not joined: BlueZ often reports the pods
     // only once, at the start of a window.
+    // (diary decision 2026-12-14: a status read gets its own scan window)
     cancelScanWindow();
     beginScanWindowWhenSettled();
     return true;
@@ -197,6 +199,7 @@ void BleManager::onDeviceReported(const QBluetoothDeviceInfo &info)
     // out of date. Only the missing RSSI, which Qt gives as 0, tells them from
     // a live advertisement. That fails while another program is scanning: BlueZ
     // then keeps an RSSI on cached devices too, and one passes as live.
+    // (diary decision 2026-12-14: reports without an RSSI dropped)
     if (info.rssi() == 0)
         return;
 

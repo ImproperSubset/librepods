@@ -1118,6 +1118,7 @@ public:
     // The pods may be playing for another device, and a connect from here takes
     // them from it for good: a phone does not take them back. So ask the pods
     // first, and let decideTakeover act on the answer.
+    // (diary decision 2026-12-14: the takeover asks the AirPods first)
     void requestTakeover()
     {
         // Player events come in bursts; one read, then one connect, at a time.
@@ -1160,8 +1161,9 @@ public:
             LOG_INFO("Takeover stood back: " << reason << " (" << qPrintable(heard) << ")");
         };
 
-        // Unknown counts as in use: a wrong takeover is not undone by the
-        // phone, a wrong stand-back costs one manual connect.
+        // Unknown counts as in use, and so does silence: a wrong takeover is
+        // not undone by the phone, a wrong stand-back costs one manual connect.
+        // (diary decision 2026-12-14: the takeover stands back when unsure)
         if (status.audio == HostStatus::Audio::Unknown) {
             standBack("the AirPods' status is not understood");
             return;

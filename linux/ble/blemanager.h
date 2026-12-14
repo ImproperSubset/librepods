@@ -116,6 +116,7 @@ public:
     // Returns false, and starts nothing, where the last read heard nothing and
     // the idle gap after it has not passed: a read per player event would
     // otherwise leave other Bluetooth devices no gap to reconnect in.
+    // (diary decision 2026-12-14: a read that hears nothing holds off the next)
     bool beginRead();
     void endRead();
     bool isReading() const;
