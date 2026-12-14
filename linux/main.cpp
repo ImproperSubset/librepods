@@ -146,6 +146,7 @@ public:
         connect(monitor, &BluetoothMonitor::deviceDisconnected, this, &AirPodsTrayApp::bluezDeviceDisconnected);
 
         connect(m_bleManager, &BleManager::deviceFound, this, &AirPodsTrayApp::bleDeviceFound);
+        connect(m_bleManager, &BleManager::readHeardNothing, this, &AirPodsTrayApp::takeoverHeardNothing);
         connect(m_deviceInfo->getBattery(), &Battery::primaryChanged, this, &AirPodsTrayApp::primaryChanged);
         connect(m_systemSleepMonitor, &SystemSleepMonitor::systemGoingToSleep, this, &AirPodsTrayApp::onSystemGoingToSleep);
         connect(m_systemSleepMonitor, &SystemSleepMonitor::systemWakingUp, this, &AirPodsTrayApp::onSystemWakingUp);
@@ -1022,7 +1023,20 @@ private slots:
             auto decryptet = BLEUtils::decryptLastBytes(device.encryptedPayload, m_deviceInfo->magicAccEncKey());
             m_deviceInfo->getBattery()->parseEncryptedPacket(decryptet, device.primaryLeft, device.isThisPodInTheCase, isModelHeadset(m_deviceInfo->model()));
             m_deviceInfo->getEarDetection()->overrideEarDetectionStatus(device.isPrimaryInEar, device.isSecondaryInEar);
+            if (m_bleManager->isReading()) {
+                m_bleManager->endRead();
+                decideTakeover(device.hostStatus);
+            }
         }
+    }
+
+    void takeoverHeardNothing()
+    {
+        if (socket && socket->isOpen()) {
+            LOG_INFO("Takeover stood back: the AirPods connected here meanwhile");
+            return;
+        }
+        LOG_INFO("Takeover stood back: nothing heard from the AirPods");
     }
 
 public:
@@ -1032,16 +1046,15 @@ public:
             // path: connectToAirPods(false) re-establishes a dead AAP socket on
             // pods already connected here, and leaves pods held elsewhere --
             // or sitting in the case -- alone.
-            const bool force = m_settings->value("mediaTakeover/forceConnect", true).toBool();
-            if (force) {
-                LOG_INFO("Media started playing, sending disconnect request to Android and taking over audio");
-                sendDisconnectRequestToAndroid();
-            } else {
+            const bool force = isTakeoverEnabled();
+            if (!force) {
                 LOG_DEBUG("Media started playing; takeover disabled by mediaTakeover/forceConnect");
             }
             connectToAirPods(force);
         }
     }
+
+    bool isTakeoverEnabled() const { return m_settings->value("mediaTakeover/forceConnect", true).toBool(); }
 
     void sendDisconnectRequestToAndroid()
     {
@@ -1099,7 +1112,87 @@ public:
             return;
         }
 
-        LOG_INFO("Forcing connection to AirPods: " << device.address);
+        requestTakeover();
+    }
+
+    // The pods may be playing for another device, and a connect from here takes
+    // them from it for good: a phone does not take them back. So ask the pods
+    // first, and let decideTakeover act on the answer.
+    void requestTakeover()
+    {
+        // Player events come in bursts; one read, then one connect, at a time.
+        if (monitor->isConnectInFlight() || m_bleManager->isReading()) {
+            LOG_DEBUG("Takeover already under way; ignoring request");
+            return;
+        }
+
+        // Without the key no advertisement can be told to be from these pods.
+        if (m_deviceInfo->magicAccIRK().isEmpty()) {
+            LOG_INFO("Takeover stood back: no key stored to recognise the AirPods by; connect them here once");
+            return;
+        }
+
+        if (!m_bleManager->beginRead()) {
+            LOG_INFO("Takeover stood back: nothing heard from the AirPods a moment ago");
+        }
+    }
+
+    static QString describeHostStatus(const HostStatus &status)
+    {
+        const char *audio = "unknown";
+        switch (status.audio) {
+        case HostStatus::Audio::Idle: audio = "idle"; break;
+        case HostStatus::Audio::Music: audio = "music"; break;
+        case HostStatus::Audio::Call: audio = "call"; break;
+        case HostStatus::Audio::Ringing: audio = "ringing"; break;
+        case HostStatus::Audio::Unknown: break;
+        }
+        return QString("audio %1, connected hosts %2, byte 0x%3")
+            .arg(QLatin1String(audio),
+                 status.hosts < 0 ? QStringLiteral("unknown") : QString::number(status.hosts),
+                 QString::number(status.raw, 16).rightJustified(2, '0'));
+    }
+
+    void decideTakeover(const HostStatus &status)
+    {
+        const QString heard = describeHostStatus(status);
+        const auto standBack = [&heard](const char *reason) {
+            LOG_INFO("Takeover stood back: " << reason << " (" << qPrintable(heard) << ")");
+        };
+
+        // Unknown counts as in use: a wrong takeover is not undone by the
+        // phone, a wrong stand-back costs one manual connect.
+        if (status.audio == HostStatus::Audio::Unknown) {
+            standBack("the AirPods' status is not understood");
+            return;
+        }
+        if (status.audio != HostStatus::Audio::Idle) {
+            standBack("the AirPods are in use on another device");
+            return;
+        }
+
+        // What may have changed while the read ran.
+        if (!isTakeoverEnabled()) {
+            standBack("takeover was turned off meanwhile");
+            return;
+        }
+        if ((socket && socket->isOpen()) || monitor->isConnectInFlight()) {
+            standBack("the AirPods are connecting here already");
+            return;
+        }
+        if (mediaController->getCurrentMediaState() != MediaController::MediaState::Playing) {
+            standBack("no player here is playing any more");
+            return;
+        }
+        const BluetoothMonitor::AirPodsDevice device = monitor->findPairedAirPods();
+        if (!device.isValid() || device.connected) {
+            standBack(device.connected ? "the AirPods connected here meanwhile"
+                                       : "no paired AirPods known to BlueZ any more");
+            return;
+        }
+
+        LOG_INFO("Takeover went ahead (" << qPrintable(heard) << ")");
+        sendDisconnectRequestToAndroid();
         // Asynchronous. The AAP socket is not established here: BlueZ emitting
         // Connected drives BluetoothMonitor::deviceConnected.
         monitor->connectDeviceByPath(device.path, device.address);

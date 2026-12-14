@@ -6,6 +6,7 @@
 #include <QMap>
 #include <QString>
 #include <QDateTime>
+#include <QElapsedTimer>
 #include "enums.h"
 
 class QTimer;
@@ -108,6 +109,17 @@ public:
     void stopScan();
     bool isScanning() const;
 
+    // Asks for a status heard from now on, in a whole scan window of its own,
+    // whether or not the background scan is running. Every live report goes out
+    // through deviceFound as usual; the caller calls endRead() on the one it was
+    // waiting for, and readHeardNothing is emitted if that never happens.
+    // Returns false, and starts nothing, where the last read heard nothing and
+    // the idle gap after it has not passed: a read per player event would
+    // otherwise leave other Bluetooth devices no gap to reconnect in.
+    bool beginRead();
+    void endRead();
+    bool isReading() const;
+
 private slots:
     void onDeviceReported(const QBluetoothDeviceInfo &info);
     void onScanFinished();
@@ -115,13 +127,21 @@ private slots:
 
 signals:
     void deviceFound(const BleInfo &device);
+    // The read's window ended, or the scan was stopped or failed.
+    void readHeardNothing();
 
 private:
     void beginScanWindow();
+    void beginScanWindowWhenSettled();
+    void cancelScanWindow();
+    void failRead();
 
     QBluetoothDeviceDiscoveryAgent *discoveryAgent;
     QTimer *rescanTimer = nullptr;
     bool scanRequested = false;
+    bool readPending = false;
+    QElapsedTimer sinceWindowEnded;
+    QElapsedTimer sinceReadFailed;
 };
 
 #endif // BLEMANAGER_H

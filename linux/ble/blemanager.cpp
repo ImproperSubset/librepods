@@ -69,6 +69,14 @@ namespace
 // idle in between, so the kernel periodically gets the adapter back.
 constexpr int kScanWindowMs = 4000;
 constexpr int kIdleGapMs = 8000;
+
+// No window starts sooner than this after the last one ended. Qt stops
+// discovery without waiting, and BlueZ's Discovering flag stays true for a
+// moment after (10-31 ms measured). A window started in that moment finds the
+// flag set, so Qt takes it for another program's scan and never stops discovery
+// again, which starves the other devices for good. The cached devices also
+// still carry an RSSI then, and pass as live.
+constexpr int kSettleMs = 300;
 }
 
 BleManager::BleManager(QObject *parent) : QObject(parent)
@@ -99,17 +107,37 @@ BleManager::~BleManager()
 
 void BleManager::beginScanWindow()
 {
-    if (!scanRequested || discoveryAgent->isActive())
+    if ((!scanRequested && !readPending) || discoveryAgent->isActive())
         return;
     discoveryAgent->start(QBluetoothDeviceDiscoveryAgent::LowEnergyMethod);
+}
+
+void BleManager::beginScanWindowWhenSettled()
+{
+    const qint64 wait = sinceWindowEnded.isValid() ? kSettleMs - sinceWindowEnded.elapsed() : 0;
+    if (wait > 0)
+    {
+        rescanTimer->start(static_cast<int>(wait));
+        return;
+    }
+    rescanTimer->stop();
+    beginScanWindow();
+}
+
+void BleManager::cancelScanWindow()
+{
+    if (!discoveryAgent->isActive())
+        return;
+    // Emits canceled, not finished, so onScanFinished does not run.
+    discoveryAgent->stop();
+    sinceWindowEnded.start();
 }
 
 void BleManager::startScan()
 {
     LOG_DEBUG("Starting BLE scan...");
     scanRequested = true;
-    rescanTimer->stop();
-    beginScanWindow();
+    beginScanWindowWhenSettled();
 }
 
 void BleManager::stopScan()
@@ -117,14 +145,49 @@ void BleManager::stopScan()
     LOG_DEBUG("Stopping BLE scan...");
     scanRequested = false;
     rescanTimer->stop();
-    discoveryAgent->stop();
+    cancelScanWindow();
+    failRead();
+}
+
+bool BleManager::beginRead()
+{
+    if (readPending)
+        return true;
+    if (sinceReadFailed.isValid() && sinceReadFailed.elapsed() < kIdleGapMs)
+        return false;
+
+    readPending = true;
+    // A running window is replaced, not joined: BlueZ often reports the pods
+    // only once, at the start of a window.
+    cancelScanWindow();
+    beginScanWindowWhenSettled();
+    return true;
+}
+
+void BleManager::endRead()
+{
+    readPending = false;
+}
+
+bool BleManager::isReading() const
+{
+    return readPending;
+}
+
+void BleManager::failRead()
+{
+    if (!readPending)
+        return;
+    readPending = false;
+    sinceReadFailed.start();
+    emit readHeardNothing();
 }
 
 bool BleManager::isScanning() const
 {
     // True across the idle gap too: callers use this to mean "we are in a
     // scanning state", not "the radio is scanning this instant".
-    return scanRequested || discoveryAgent->isActive();
+    return scanRequested || readPending || discoveryAgent->isActive();
 }
 
 void BleManager::onDeviceReported(const QBluetoothDeviceInfo &info)
@@ -234,12 +297,15 @@ void BleManager::onDeviceReported(const QBluetoothDeviceInfo &info)
 
 void BleManager::onScanFinished()
 {
+    sinceWindowEnded.start();
+
     // Idle before the next window so BlueZ drops the discovery session and the
     // kernel can re-arm passive scanning for other bonded devices.
     if (scanRequested)
     {
         rescanTimer->start(kIdleGapMs);
     }
+    failRead();
 }
 
 void BleManager::onErrorOccurred(QBluetoothDeviceDiscoveryAgent::Error error)
