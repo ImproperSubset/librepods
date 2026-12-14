@@ -1,0 +1,91 @@
+{
+  "lockfileVersion": 1,
+  "sources": {
+    "impropersubset/hh-rules": {
+      "requestedRef": "v0.37.0",
+      "resolvedRef": "2bb37686611a28940dc7efdbd7d3978e2d9dfc1b",
+      "resolvedAt": "2026-12-14T16:35:02.474Z",
+      "skills": {
+        "hh-dedupe": {
+          "integrity": "sha256-a02328dd738376d26d5473f9afeb071113d7e6612baf3dd262e52feb6f9fd51f"
+        },
+        "hh-drift": {
+          "integrity": "sha256-6dc2962fa63fdaadbef783078e966ab377d3ecfb237d4752dcf05c898f2784b0"
+        },
+        "hh-push-down": {
+          "integrity": "sha256-44d9e7f71b7a615434e1c55b4db4c49061c2f22db51359706d77cdd0eff8d5d3"
+        },
+        "hh-wrap": {
+          "integrity": "sha256-7129fdb033e54868ae32f7145e8d01e4ccd949d8d65ae69175d1c7c8fc7135a5"
+        }
+      },
+      "skillSelection": [
+        "hh-dedupe",
+        "hh-drift",
+        "hh-push-down",
+        "hh-wrap"
+      ],
+      "skillsPath": "skills",
+      "rules": {
+        "diary": {
+          "integrity": "sha256-9dcd0197916386dfcb898050ee280d2ce52fbb8c3d75d08c33b599239b322a85"
+        },
+        "glossary": {
+          "integrity": "sha256-430b4195007f45c22ea095f73093efa9497de7c191ed92fb7cf05b09fc9af348"
+        },
+        "principles": {
+          "integrity": "sha256-aaf89ef0d2a66b3899e9414e6d57da6a38bd9e36b1f3556fcac4c2c83ab14d46"
+        },
+        "rule-load-test": {
+          "integrity": "sha256-f8601c7bd18b1069491011b1fed203eb7dc46408f1413747fe7aacd2a8293018"
+        },
+        "sandbox": {
+          "integrity": "sha256-889f4e347c46784aebf11bacf59700e7b51f85d3332b6410b0c38ee518334461"
+        },
+        "testing": {
+          "integrity": "sha256-e4994701af09a5e4d0b6455972df00ad25cbe2d9d13b7c4924c7ba7828391cdc"
+        },
+        "zsh": {
+          "integrity": "sha256-550b7e376351343a70ecca1e0a4c279efd2a28434c17a214a41c12b71e412ded"
+        }
+      },
+      "ruleSelection": [
+        "diary",
+        "glossary",
+        "principles",
+        "rule-load-test",
+        "sandbox",
+        "testing",
+        "zsh"
+      ],
+      "rulesPath": "rules",
+      "resolvedRuleNames": [
+        "diary",
+        "glossary",
+        "principles",
+        "rule-load-test",
+        "sandbox",
+        "testing",
+        "zsh"
+      ]
+    },
+    "kucherenko/jscpd": {
+      "requestedRef": "v5.4.1",
+      "resolvedRef": "095d6ca33e9f291c144bb05ef653b2bfdc3c1453",
+      "resolvedAt": "2026-12-14T16:35:03.025Z",
+      "skills": {
+        "dry-refactoring": {
+          "integrity": "sha256-74527e92b67366feb4add0c167c502d5d8d0c405a784daf4e24c4f7d73fda119"
+        },
+        "jscpd": {
+          "integrity": "sha256-6ca9fc9be97eee58e757018da7f6e94c03902fa1921f860e85ab7fc55ee53228"
+        }
+      },
+      "skillSelection": [
+        "dry-refactoring",
+        "jscpd"
+      ],
+      "skillsPath": "skills"
+    }
+  }
+}

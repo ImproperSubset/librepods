@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Commit /hh-wrap's files, and push the branch where the push check allows.
+
+    hh-wrap-commit [--no-push] <file>...
+
+Run from the project, with the files the wrap wrote or changed, by path. In
+order, each command an argument list run for its exit status:
+
+- `git add -- <files>`; refused, it prints git's output and `stopped: stage`,
+  exit 1.
+- `prek run --files <files>`. Where it fails, a formatter may have rewritten a
+  file, so the files are staged again and it is run once more; where it fails
+  again it prints prek's output and `stopped: checks`, exit 1. prek's output
+  is printed only there.
+- `git commit -m "Wrap: diary and doc cleanup"`; refused, it prints git's
+  output and `stopped: commit`, exit 1, and nothing is pushed, since the
+  changes a refused commit leaves staged are not on the branch (diary decision
+  2026-12-03: the push check refuses changes staged and not committed).
+- `git rev-parse --short HEAD`, printed as `committed: <commit>`; where git
+  gives no commit, its output and `not pushed`, exit 2, since the commit may
+  have been made. With
+  `--no-push` it ends here, exit 0, for an advisor's own wrap, which pushes as
+  its own skill says.
+- `hh-push-check`, from the folder this script was run from, so that it is
+  `bin/hh-push-check` in hh-rules and `.hh/shared/hh-push-check` in a project.
+  On exit 0 it pushes the current branch alone, never a tag and never forced,
+  with `git push --no-follow-tags origin <branch>`, and prints
+  `pushed: origin <branch>`, exit 0 (diary decision 2026-11-21: a push made by
+  the wrap). On exit 3 it prints the check's output and
+  `not pushed: read first`, exit 3, and the session makes the read the check's
+  output gives, as /hh-wrap says. On any other exit, or where the push fails,
+  it prints the output and `not pushed`, exit 2; a refused push is not tried
+  again.
+
+Its answer is its last line. It is not run again after `committed:`, and
+resumes nothing. 2 is also wrong usage, with no file named. It reads no tool's
+text but the commit and the branch git prints, so the session goes on by its
+exit status (diary decision 2026-12-04: the wrap's fixed commands made two
+scripts, the other skills held for its measured saving). It is one file,
+importing nothing of hh-rules', because a project gets it as one file (diary
+decision 2026-11-25: the copy of shared files a script reading one file at a
+time).
+"""
+
+import subprocess
+import sys
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import NamedTuple
+
+USAGE = 2
+STOPPED = 1
+NOT_PUSHED = 2
+READ_FIRST = 3
+NOT_FOUND = 127
+MESSAGE = "Wrap: diary and doc cleanup"
+
+
+class Result(NamedTuple):
+    """What a command gave: its exit status, its output and its messages."""
+
+    code: int
+    out: str
+    err: str
+
+
+Runner = Callable[[Sequence[str]], Result]
+
+
+def run_command(args: Sequence[str]) -> Result:
+    """Run one command as an argument list, keeping what it prints."""
+    try:
+        done = subprocess.run(list(args), capture_output=True, text=True, check=False)
+    except OSError as error:
+        return Result(NOT_FOUND, "", f"{error}\n")
+    return Result(done.returncode, done.stdout, done.stderr)
+
+
+def said(result: Result) -> list[str]:
+    """Give what a command printed, as lines."""
+    return (result.out + result.err).splitlines()
+
+
+def push_check_beside(script: str) -> Path:
+    """Give the push check in the folder the script was run from."""
+    return Path(script).parent / "hh-push-check"
+
+
+def checked(files: list[str], run: Runner) -> Result:
+    """Run the checks on the files, staging them again for a second run."""
+    result = run(["prek", "run", "--files", *files])
+    if result.code == 0:
+        return result
+    staged = run(["git", "add", "--", *files])
+    if staged.code != 0:
+        return staged
+    return run(["prek", "run", "--files", *files])
+
+
+def pushed(check: Path, run: Runner) -> tuple[list[str], int]:
+    """Run the push check and push where it allows; give the lines and status."""
+    asked = run([str(check)])
+    if asked.code == READ_FIRST:
+        return [*said(asked), "not pushed: read first"], READ_FIRST
+    if asked.code != 0:
+        return [*said(asked), "not pushed"], NOT_PUSHED
+    named = run(["git", "symbolic-ref", "--quiet", "--short", "HEAD"])
+    branch = named.out.strip()
+    if named.code != 0 or not branch:
+        return [*said(named), "not pushed"], NOT_PUSHED
+    push = run(["git", "push", "--no-follow-tags", "origin", branch])
+    if push.code != 0:
+        return [*said(push), "not pushed"], NOT_PUSHED
+    return [f"pushed: origin {branch}"], 0
+
+
+def wrap_commit(
+    files: list[str], check: Path, run: Runner, *, push: bool
+) -> tuple[list[str], int]:
+    """Stage, check, commit and push; stop at the first step that fails."""
+    staged = run(["git", "add", "--", *files])
+    if staged.code != 0:
+        return [*said(staged), "stopped: stage"], STOPPED
+    result = checked(files, run)
+    if result.code != 0:
+        return [*said(result), "stopped: checks"], STOPPED
+    made = run(["git", "commit", "-m", MESSAGE])
+    if made.code != 0:
+        return [*said(made), "stopped: commit"], STOPPED
+    named = run(["git", "rev-parse", "--short", "HEAD"])
+    commit = named.out.strip()
+    if named.code != 0 or not commit:
+        return [*said(named), "not pushed"], NOT_PUSHED
+    lines = [f"committed: {commit}"]
+    if not push:
+        return lines, 0
+    more, rc = pushed(check, run)
+    return lines + more, rc
+
+
+def main(argv: list[str]) -> int:
+    """Print what each step gave, its answer last."""
+    args = argv[1:]
+    push = True
+    if args and args[0] == "--no-push":
+        push = False
+        args = args[1:]
+    if not args or any(not each or each.startswith("-") for each in args):
+        print("usage: hh-wrap-commit [--no-push] <file>...")
+        return USAGE
+    lines, rc = wrap_commit(args, push_check_beside(argv[0]), run_command, push=push)
+    for line in lines:
+        print(line)
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
