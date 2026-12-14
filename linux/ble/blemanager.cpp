@@ -59,29 +59,6 @@ QString getColorName(quint8 colorId)
     }
 }
 
-QString getConnectionStateName(BleInfo::ConnectionState state)
-{
-    using ConnectionState = BleInfo::ConnectionState;
-    switch (state)
-    {
-    case ConnectionState::DISCONNECTED:
-        return QString("Disconnected");
-    case ConnectionState::IDLE:
-        return QString("Idle");
-    case ConnectionState::MUSIC:
-        return QString("Playing Music");
-    case ConnectionState::CALL:
-        return QString("On Call");
-    case ConnectionState::RINGING:
-        return QString("Ringing");
-    case ConnectionState::HANGING_UP:
-        return QString("Hanging Up");
-    case ConnectionState::UNKNOWN:
-    default:
-        return QString("Unknown");
-    }
-}
-
 namespace
 {
 // BlueZ holds a discovery session open for as long as the agent is running, and
@@ -104,7 +81,11 @@ BleManager::BleManager(QObject *parent) : QObject(parent)
     connect(rescanTimer, &QTimer::timeout, this, &BleManager::beginScanWindow);
 
     connect(discoveryAgent, &QBluetoothDeviceDiscoveryAgent::deviceDiscovered,
-            this, &BleManager::onDeviceDiscovered);
+            this, &BleManager::onDeviceReported);
+    // Once a device is known within a window, its later advertisements arrive
+    // here and not through deviceDiscovered.
+    connect(discoveryAgent, &QBluetoothDeviceDiscoveryAgent::deviceUpdated,
+            this, &BleManager::onDeviceReported);
     connect(discoveryAgent, &QBluetoothDeviceDiscoveryAgent::finished,
             this, &BleManager::onScanFinished);
     connect(discoveryAgent, &QBluetoothDeviceDiscoveryAgent::errorOccurred,
@@ -146,14 +127,21 @@ bool BleManager::isScanning() const
     return scanRequested || discoveryAgent->isActive();
 }
 
-void BleManager::onDeviceDiscovered(const QBluetoothDeviceInfo &info)
+void BleManager::onDeviceReported(const QBluetoothDeviceInfo &info)
 {
+    // A window opens with the devices BlueZ has cached, whose data can be long
+    // out of date. Only the missing RSSI, which Qt gives as 0, tells them from
+    // a live advertisement. That fails while another program is scanning: BlueZ
+    // then keeps an RSSI on cached devices too, and one passes as live.
+    if (info.rssi() == 0)
+        return;
+
     // Check for Apple's manufacturer ID (0x004C)
     if (info.manufacturerData().contains(0x004C))
     {
         QByteArray data = info.manufacturerData().value(0x004C);
-        // Ensure data is long enough and starts with prefix 0x07 (indicates Proximity Pairing Message)
-        if (data.size() >= 10 && data[0] == 0x07)
+        // Ensure data reaches the last byte read below, data[10], and starts with prefix 0x07 (indicates Proximity Pairing Message)
+        if (data.size() >= 11 && data[0] == 0x07)
         {
             QString address = info.address().toString();
             BleInfo deviceInfo;
@@ -188,7 +176,7 @@ void BleManager::onDeviceDiscovered(const QBluetoothDeviceInfo &info)
             quint8 lidIndicator = static_cast<quint8>(data[8]);
             deviceInfo.color = getColorName((quint8)(data[9]));
 
-            deviceInfo.connectionState = static_cast<BleInfo::ConnectionState>(data[10]);
+            deviceInfo.hostStatus = decodeHostStatus(static_cast<quint8>(data[10]));
 
             // Next: Encrypted Payload: 16 bytes
 
